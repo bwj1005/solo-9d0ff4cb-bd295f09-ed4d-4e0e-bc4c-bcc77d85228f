@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}上线申请 #{{ a.id }} · 标定发布{% endblock %}
+{% block content %}
+<div id="application" data-app-id="{{ a.id }}"
+     data-busy="{{ '1' if worker_running or a.status in ['queued','verifying','rechecking'] else '0' }}">
+
+<section class="card">
+  <div class="headline">
+    <h1>上线申请 #{{ a.id }}</h1>
+    {{ app_status_badge(a.status) }}
+    {% if a.pass_count and a.pass_count > 1 %}<span class="badge badge-app-rechecking">已按新版本复核一次</span>{% endif %}
+  </div>
+  <p class="muted" id="app-message">{{ a.message }}</p>
+
+  <div class="metrics">
+    <div class="metric"><span class="label">候选作业</span>
+      <span class="value"><a href="{{ url_for('run_detail', run_id=a.candidate_run_id) }}">#{{ a.candidate_run_id }}</a></span>
+      <span class="muted">{{ a.candidate_name or '' }}</span>
+    </div>
+    <div class="metric"><span class="label">候选 w / b</span>
+      <span class="value mono" style="font-size:14px">{{ '%.6g'|format(a.candidate_w) }} / {{ '%.6g'|format(a.candidate_b) }}</span>
+    </div>
+    <div class="metric"><span class="label">对照版本</span>
+      <span class="value">{% if a.baseline_version %}v{{ a.baseline_version }}{% else %}—{% endif %}</span>
+      <span class="muted">{% if active %}当前生效 v{{ active.version }}{% else %}无生效版本{% endif %}</span>
+    </div>
+    <div class="metric"><span class="label">绝对误差上限</span>
+      <span class="value mono">{{ '%g'|format(a.tolerance) }}</span>
+    </div>
+    <div class="metric"><span class="label">已核验行数</span>
+      <span class="value" id="m-rows">{{ a.checked_rows }}</span>
+      <span class="muted">{{ a.total_rows }} 行 CSV</span>
+    </div>
+    <div class="metric"><span class="label">上线版本</span>
+      <span class="value">{% if a.online_version %}v{{ a.online_version }}{% else %}—{% endif %}</span>
+    </div>
+  </div>
+  <p class="muted small">
+    验收文件 <span class="mono">{{ a.csv_original }}</span>（{{ a.total_rows }} 数据行，
+    {% if a.has_header %}含表头{% else %}无表头{% endif %}；SHA-256 <span class="mono">{{ a.file_sha256[:16] }}…</span>）。
+    核验每次只保留一行在内存中，峰值驻留 1 行，不随行数增长。
+  </p>
+</section>
+
+{% if a.status in ['queued','verifying','rechecking'] or worker_running %}
+<section class="card panel-running">
+  <h2>核验进行中…</h2>
+  <p class="muted">本申请在后台线程逐行核验，不持有全局锁；期间其他申请仍可核验并上线。页面每秒自动刷新结论。</p>
+  <div class="progress"><div class="bar bar-indeterminate"></div></div>
+</section>
+{% endif %}
+
+{% if a.status == 'rejected' and a.fr_line %}
+<section class="card panel-bad">
+  <h2>核验未通过：发现“原本合格的点被候选算成超差”，保留现用模型</h2>
+  <table class="regression">
+    <tbody>
+      <tr><th>第一处行号</th>
+        <td><b>CSV 第 {{ a.fr_line }} 行</b><span class="muted">（去掉表头后第 {{ a.fr_data_row }} 个数据行）</span></td></tr>
+      <tr><th>该行实测值 x / 参考值 y</th><td class="mono">{{ '%.12g'|format(a.fr_x) }} / {{ '%.12g'|format(a.fr_y) }}</td></tr>
+      <tr><th>现用模型（对照 v{{ a.baseline_version }}）绝对误差</th>
+        <td class="mono">{{ '%.12g'|format(a.fr_base_err) }}
+          {% if a.fr_base_err <= a.tolerance %}<span class="badge badge-finished">≤ 上限，原本合格</span>{% endif %}
+        </td></tr>
+      <tr><th>候选模型绝对误差</th>
+        <td class="mono text-bad"><b>{{ '%.12g'|format(a.fr_cand_err) }}</b>
+          {% if a.fr_cand_err > a.tolerance %}<span class="badge badge-failed">&gt; {{ '%g'|format(a.tolerance) }}，候选算成超差</span>{% endif %}
+        </td></tr>
+    </tbody>
+  </table>
+  <p class="muted small">结论：不切换系数，工位继续取当前生效版本{% if active %} v{{ active.version }}{% endif %}。</p>
+</section>
+{% endif %}
+
+{% if a.status == 'returned' %}
+<section class="card panel-warn">
+  <h2>申请已退回：复核期间再次换版</h2>
+  <p>{{ a.message }}</p>
+  <form method="post" action="{{ url_for('application_rerun', app_id=a.id) }}">
+    <button type="submit" class="primary">用同一份 CSV 按当前新版本重新核验</button>
+  </form>
+</section>
+{% endif %}
+
+{% if a.status == 'passed' %}
+<section class="card panel-ok">
+  <h2>核验通过，等待上线</h2>
+  {% if active_still_baseline %}
+  <p>对照版本 <b>v{{ a.baseline_version }}</b> 仍是当前生效版本，满足上线条件。</p>
+  <form method="post" action="{{ url_for('application_publish', app_id=a.id) }}"
+        onsubmit="return confirm('确认把候选系数上线为新的版本？工位接口将立即返回新版本号与系数。');">
+    <button type="submit" class="primary">确认上线（对照版本 v{{ a.baseline_version }} 仍在用）</button>
+  </form>
+  {% else %}
+  <p class="text-bad">
+    对照版本 v{{ a.baseline_version }} 已不是当前生效版本
+    （当前 v{{ active.version if active else '无' }}），按“对照版本仍在用才可上线”的要求不能直接上线。
+  </p>
+  <form method="post" action="{{ url_for('application_rerun', app_id=a.id) }}">
+    <button type="submit" class="primary">用同一份 CSV 对当前版本重新核验</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if a.status == 'online' %}
+<section class="card panel-ok">
+  <h2>已上线为 v{{ a.online_version }}</h2>
+  <p>工位固定接口 <code>/api/workstation/coefficients</code> 现在返回该版本号与系数。
+     <a href="{{ url_for('workstation_coefficients') }}">查看 JSON</a> ·
+     <a href="{{ url_for('release_bench') }}">返回标定台</a></p>
+</section>
+{% endif %}
+
+{% if a.status in ['interrupted','failed'] %}
+<section class="card panel-warn">
+  <h2>核验未完成</h2>
+  <p>{{ a.message }}</p>
+  <form method="post" action="{{ url_for('application_rerun', app_id=a.id) }}">
+    <button type="submit" class="primary">重新核验（沿用同一 CSV）</button>
+  </form>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>逐行核验统计</h2>
+  <div class="metrics metrics-5">
+    <div class="metric"><span class="label">总行数</span><span class="value">{{ report.rows if report else a.checked_rows }}</span></div>
+    <div class="metric"><span class="label">现用模型合格 / 超差</span>
+      <span class="value" style="font-size:15px">{{ a.base_pass }} / {{ a.base_fail }}</span></div>
+    <div class="metric"><span class="label">候选模型合格 / 超差</span>
+      <span class="value" style="font-size:15px">{{ a.cand_pass }} / {{ a.cand_fail }}</span></div>
+    <div class="metric"><span class="label">合格→超差（退化）</span>
+      <span class="value {% if a.regression_count %}text-bad{% else %}text-ok{% endif %}">{{ a.regression_count }}</span></div>
+    <div class="metric"><span class="label">超差→合格（改善）</span>
+      <span class="value text-ok">{{ a.improvement_count }}</span></div>
+  </div>
+  <p class="muted small">
+    判定口径：误差 <code>|w·x+b−y| ≤ {{ '%g'|format(a.tolerance) }}</code> 为合格；
+    只有“现用合格且候选超差”才算阻断性退化。两套模型都超差的历史点不计为本次退化。
+  </p>
+
+  {% if first_report %}
+  <details class="precise" open>
+    <summary>首次核验结果（对照 v{{ first_report.baseline_version }}）——结论前发生换版，已触发一次复核</summary>
+    <pre>{{ first_report | tojson(indent=2) }}</pre>
+  </details>
+  {% endif %}
+  {% if report %}
+  <details class="precise" {% if not first_report %}open{% endif %}>
+    <summary>{% if first_report %}复核{% else %}核验{% endif %}报告 JSON（对照 v{{ report.baseline_version }}）</summary>
+    <pre>{{ report | tojson(indent=2) }}</pre>
+  </details>
+  {% endif %}
+
+  <div class="actions" style="margin-top:12px">
+    <a class="button" href="{{ url_for('release_bench') }}">返回标定台</a>
+    {% if a.status not in ['queued','verifying','rechecking'] and not worker_running %}
+    <form method="post" action="{{ url_for('application_delete', app_id=a.id) }}"
+          onsubmit="return confirm('删除申请 #{{ a.id }} 及其验收 CSV？（已生成的版本记录保留）');"
+          style="display:inline">
+      <button type="submit" class="danger">删除申请与 CSV</button>
+    </form>
+    {% endif %}
+  </div>
+</section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+  const root = document.getElementById('application');
+  if (!root || root.dataset.busy !== '1') return;
+  const url = {{ url_for('api_application_detail', app_id=a.id) | tojson }};
+  let lastStatus = {{ a.status | tojson }};
+  async function poll() {
+    try {
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()).application;
+        if (data.status !== lastStatus || !data.worker_running &&
+            ['queued','verifying','rechecking'].includes(lastStatus)) {
+          window.location.reload();
+          return;
+        }
+        const rows = document.getElementById('m-rows');
+        if (rows && data.checked_rows) rows.textContent = data.checked_rows;
+      }
+    } catch (e) { /* keep polling */ }
+    setTimeout(poll, 800);
+  }
+  setTimeout(poll, 500);
+})();
+</script>
+{% endblock %}

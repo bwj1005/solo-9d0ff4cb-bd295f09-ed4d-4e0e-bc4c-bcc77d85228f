@@ -1,6 +1,43 @@
 {% extends "base.html" %}
 {% block title %}上传数据 · 流式线性回归标定{% endblock %}
 {% block content %}
+<section class="card release-hero">
+  <h1>标定发布</h1>
+  {% if active %}
+  <p>
+    当前工位生效版本：<b class="version-tag">v{{ active.version }}</b>
+    （<span class="mono">w={{ '%.10g'|format(active.w) }}, b={{ '%.10g'|format(active.b) }}</span>，
+    来源作业
+    {% if active.run_id %}<a href="{{ url_for('run_detail', run_id=active.run_id) }}">#{{ active.run_id }} {{ active.run_name or '' }}</a>{% endif %}
+    ）。
+    之后更换系数必须先在标定台用验收数据核验。
+  </p>
+  <p class="actions">
+    <a class="button primary" href="{{ url_for('release_bench') }}">去提交候选作业验收 / 上线</a>
+    <a class="button" href="{{ url_for('workstation_coefficients') }}">工位系数接口 JSON</a>
+  </p>
+  {% else %}
+  <p class="muted">还没有任何生效版本。<b>首次可直接选择一个已完成作业上线</b>；首次之后，候选作业必须上传两列验收 CSV、填写绝对误差上限，双模型逐行核验通过且对照版本仍在用时才能上线。</p>
+  {% if finished_runs %}
+  <form method="post" action="{{ url_for('release_first') }}" class="inline first-form">
+    <label>首次直接上线（已完成作业）
+      <select name="run_id" required>
+        {% for r in finished_runs %}
+        <option value="{{ r.id }}">#{{ r.id }} · {{ r.original_name }} · w={{ '%.6g'|format(r.w) }}, b={{ '%.6g'|format(r.b) }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="primary"
+            onclick="return confirm('首次发布：直接把该已完成作业的系数设为当前生效版本？');">
+      直接上线为 v1
+    </button>
+  </form>
+  {% else %}
+  <p class="flash flash-error">还没有“已完成”的训练作业：请先在下方上传数据并训练到完成。</p>
+  {% endif %}
+  {% endif %}
+</section>
+
 <section class="card">
   <h1>上传实测数据</h1>
   <p class="muted">
@@ -59,7 +96,12 @@
         <td class="mono">{{ '%.8g'|format(r.w) }}</td>
         <td class="mono">{{ '%.8g'|format(r.b) }}</td>
         <td class="mono">{{ '%.4g'|format(r.v_w) }}, {{ '%.4g'|format(r.v_b) }}</td>
-        <td><a href="{{ url_for('run_detail', run_id=r.id) }}">打开</a></td>
+        <td class="row-actions">
+          <a href="{{ url_for('run_detail', run_id=r.id) }}">打开</a>
+          {% if r.status == 'finished' %}
+          · <a href="{{ url_for('release_bench', candidate=r.id) }}#new-application">验收上线</a>
+          {% endif %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>

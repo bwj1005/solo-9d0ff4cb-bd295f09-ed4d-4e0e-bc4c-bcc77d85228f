@@ -38,4 +38,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 # bookkeeping uses process-local thread handles.  Extra gunicorn workers would
 # still share the SQLite checkpoints, but the "is a training thread running"
 # answer would be wrong in the other processes.
-CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-8000} --workers 1 --threads 8 --timeout 120 --graceful-timeout 10 --no-control-socket --access-logfile - wsgi:application"]
+CMD ["sh", "-c", "exec gunicorn --bind 0.0.0.0:${PORT:-8000} --workers 1 --threads 8 --timeout 600 --graceful-timeout 30 --no-control-socket --access-logfile - wsgi:application"]

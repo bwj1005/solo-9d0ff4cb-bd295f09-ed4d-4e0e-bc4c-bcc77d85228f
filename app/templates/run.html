@@ -79,6 +79,15 @@ v_b = {{ '%.17g'|format(run.v_b) }}</pre>
       <button type="submit" class="danger" {% if worker_running %}disabled{% endif %}>删除</button>
       <a class="button" href="{{ url_for('download_upload', name=run.stored_name) }}">下载原始 CSV</a>
     </form>
+
+    {% if run.status == 'finished' %}
+    <div class="inline">
+      <a class="button primary" href="{{ url_for('release_bench', candidate=run.id) }}#new-application">
+        作为候选作业：用验收数据核对后上线
+      </a>
+      <small class="muted">首次发布可在标定台直接上线；之后需上传两列验收 CSV 并填写绝对误差上限</small>
+    </div>
+    {% endif %}
   </div>
 </section>
 

@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+{% block title %}标定发布 · 验收核验与系数版本{% endblock %}
+{% block content %}
+
+<section class="card">
+  <div class="headline">
+    <h1>标定台 · 当前生效系数</h1>
+    {% if active %}
+      <span class="version-tag">v{{ active.version }}</span>
+    {% else %}
+      {{ app_status_badge('queued') }}
+    {% endif %}
+  </div>
+  {% if active %}
+  <div class="metrics">
+    <div class="metric"><span class="label">生效版本号</span><span class="value">v{{ active.version }}</span></div>
+    <div class="metric"><span class="label">w（斜率）</span><span class="value mono">{{ '%.10g'|format(active.w) }}</span></div>
+    <div class="metric"><span class="label">b（截距）</span><span class="value mono">{{ '%.10g'|format(active.b) }}</span></div>
+    <div class="metric"><span class="label">来源作业</span>
+      <span class="value">{% if active.run_id %}#{{ active.run_id }}{% else %}—{% endif %}</span>
+      <span class="muted">{{ active.source == 'first' and '首次直接上线' or '验收申请上线' }}</span>
+    </div>
+  </div>
+  <p class="muted small">
+    工位固定接口（返回版本号与系数，JSON，无需参数）：
+    <code>GET <a href="{{ url_for('workstation_coefficients') }}">/api/workstation/coefficients</a></code>
+    ，另有别名 <code>/api/active-model</code>、<code>/api/model/current</code>、<code>/api/station/coefficients</code>。
+  </p>
+  {% else %}
+  <p class="muted">当前还没有生效版本。<b>网页首次可直接选择一个已完成作业上线</b>，无需验收。</p>
+  {% if finished_runs %}
+  <form method="post" action="{{ url_for('release_first') }}" class="inline first-form">
+    <label style="min-width:360px">选择已完成作业
+      <select name="run_id" required>
+        {% for r in finished_runs %}
+        <option value="{{ r.id }}">#{{ r.id }} · {{ r.original_name }} · w={{ '%.6g'|format(r.w) }}, b={{ '%.6g'|format(r.b) }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="primary"
+            onclick="return confirm('首次发布：直接把该已完成作业的系数设为当前生效版本？');">
+      直接上线（首个版本）
+    </button>
+  </form>
+  {% else %}
+  <p class="flash flash-error">没有“已完成”的训练作业。请先到<a href="{{ url_for('index') }}">训练台</a>上传 CSV 并训练到“已完成”。</p>
+  {% endif %}
+  {% endif %}
+</section>
+
+{% if active %}
+<section class="card" id="new-application">
+  <h2>新建上线申请 · 用验收数据核对候选模型</h2>
+  <p class="muted">
+    选择一个<b>已完成的候选作业</b>，上传<b>实测值、参考值两列 CSV</b>（可有表头、空行跳过），
+    填写<b>绝对误差上限</b>。系统用当前生效模型（对照版本 v{{ active.version }}）与候选模型逐行计算
+    <code>|w·实测值 + b − 参考值|</code>，误差不超过上限即该点合格。
+    若对照模型合格的点被候选算成超差，列出<b>第一处行号和两个模型的误差</b>，并保留现用模型。
+    核验逐行流式进行，内存不随行数增长；核验期间不阻塞其他申请核验、上线。
+  </p>
+  {% if finished_runs %}
+  <form method="post" action="{{ url_for('application_create') }}"
+        enctype="multipart/form-data" class="grid app-form">
+    <label class="span2">候选作业（仅列出已完成）
+      <select name="candidate_run_id" required>
+        {% for r in finished_runs %}
+        <option value="{{ r.id }}" {% if candidate == r.id %}selected{% endif %}>
+          #{{ r.id }} · {{ r.original_name }} · w={{ '%.8g'|format(r.w) }}, b={{ '%.8g'|format(r.b) }}
+        </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>绝对误差上限（≥ 0）
+      <input type="number" name="tolerance" step="any" min="0" placeholder="例如 0.05" required>
+    </label>
+    <label>通过后的上线方式
+      <select name="auto_publish">
+        <option value="1" selected>核验通过且对照版本仍在用：立即上线（CAS 换版）</option>
+        <option value="0">只出核验结论，由我在详情页手动点“确认上线”</option>
+      </select>
+    </label>
+    <label class="span2">验收 CSV（实测值 x、参考值 y 两列）
+      <input type="file" name="csv" accept=".csv,.txt,text/csv" required>
+    </label>
+    <div class="span2 actions">
+      <button type="submit" class="primary">提交申请并逐行核验</button>
+    </div>
+  </form>
+  {% else %}
+  <p class="flash flash-error">没有“已完成”的候选作业。请先到<a href="{{ url_for('index') }}">训练台</a>完成一次训练。</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>上线申请记录</h2>
+  {% if applications %}
+  <table class="runs">
+    <thead>
+      <tr>
+        <th>#</th><th>候选作业</th><th>上限</th><th>对照版本</th>
+        <th>状态</th><th>核验行 / 退化</th><th>第一处退化</th><th>上线版本</th><th></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for a in applications %}
+      <tr>
+        <td>{{ a.id }}</td>
+        <td>
+          #{{ a.candidate_run_id }}
+          <span class="muted small">{{ a.candidate_name or '' }}</span><br>
+          <span class="mono small">w={{ '%.5g'|format(a.candidate_w) }}, b={{ '%.5g'|format(a.candidate_b) }}</span>
+        </td>
+        <td class="mono">{{ '%g'|format(a.tolerance) }}</td>
+        <td>{% if a.baseline_version %}v{{ a.baseline_version }}{% else %}—{% endif %}
+          {% if a.pass_count and a.pass_count > 1 %}<br><span class="badge badge-app-rechecking">已复核</span>{% endif %}
+        </td>
+        <td>{{ app_status_badge(a.status) }}</td>
+        <td>{{ a.checked_rows or 0 }} 行 /
+          <span class="{% if a.regression_count %}text-bad{% endif %}">{{ a.regression_count or 0 }}</span>
+        </td>
+        <td>
+          {% if a.fr_line %}
+            第 {{ a.fr_line }} 行<br>
+            <span class="mono small">现用 {{ '%.4g'|format(a.fr_base_err) }} · 候选 {{ '%.4g'|format(a.fr_cand_err) }}</span>
+          {% else %}—{% endif %}
+        </td>
+        <td>{% if a.online_version %}<b>v{{ a.online_version }}</b>{% else %}—{% endif %}</td>
+        <td><a href="{{ url_for('application_detail', app_id=a.id) }}">查看</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">还没有上线申请。</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>版本历史</h2>
+  {% if versions %}
+  <table>
+    <thead><tr><th>版本号</th><th>w</th><th>b</th><th>来源作业</th><th>来源</th><th>时间 (UTC)</th></tr></thead>
+    <tbody>
+      {% for v in versions %}
+      <tr {% if active and v.version == active.version %}class="row-active"{% endif %}>
+        <td><b>v{{ v.version }}</b>{% if active and v.version == active.version %} <span class="badge badge-finished">生效中</span>{% endif %}</td>
+        <td class="mono">{{ '%.10g'|format(v.w) }}</td>
+        <td class="mono">{{ '%.10g'|format(v.b) }}</td>
+        <td>{% if v.run_id %}#{{ v.run_id }} {{ v.run_name or '' }}{% endif %}</td>
+        <td>
+          {%- if v.source == 'first' -%}
+            首次直接上线
+          {%- else -%}
+            验收申请 #{{ v.application_id or '?' }}
+          {%- endif -%}
+        </td>
+        <td class="muted small mono">{{ v.created_at }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">还没有版本。</p>
+  {% endif %}
+</section>
+{% endblock %}

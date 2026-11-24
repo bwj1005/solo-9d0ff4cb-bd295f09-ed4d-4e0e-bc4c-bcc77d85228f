@@ -4,6 +4,15 @@
       'finished': '已完成', 'crashed': '意外中断', 'failed': '失败'
   } -%}
   <span class="badge badge-{{ status }}">{{ labels.get(status, status) }}</span>
+{%- endmacro %}
+{% macro app_status_badge(status) -%}
+  {%- set labels = {
+      'queued': '排队中', 'verifying': '核验中', 'rechecking': '换版复核中',
+      'passed': '核验通过·待上线', 'rejected': '核验未通过·保留现用',
+      'returned': '已退回', 'online': '已上线',
+      'interrupted': '已中断', 'failed': '失败'
+  } -%}
+  <span class="badge badge-app-{{ status }}">{{ labels.get(status, status) }}</span>
 {%- endmacro %}<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -15,7 +24,20 @@
 <body>
 <header class="topbar">
   <a class="brand" href="{{ url_for('index') }}">流式线性回归标定</a>
-  <span class="hint">CPU · SQLite 断点续训 · 小内存分组读取</span>
+  <nav class="mainnav">
+    <a href="{{ url_for('index') }}">训练台</a>
+    <a href="{{ url_for('release_bench') }}">标定发布 / 上线申请</a>
+  </nav>
+  <span class="topbar-spacer"></span>
+  {% if active_chip %}
+  <a class="active-chip" href="{{ url_for('release_bench') }}"
+     title="工位固定接口：/api/workstation/coefficients">
+    当前生效 <b>v{{ active_chip.version }}</b>
+    <span class="mono">w={{ '%.6g'|format(active_chip.w) }}, b={{ '%.6g'|format(active_chip.b) }}</span>
+  </a>
+  {% else %}
+  <a class="active-chip active-chip-none" href="{{ url_for('release_bench') }}">尚未发布系数 · 首次可直接上线</a>
+  {% endif %}
 </header>
 <main>
   {% with messages = get_flashed_messages(with_categories=true) %}
@@ -26,7 +48,7 @@
   {% block content %}{% endblock %}
 </main>
 <footer>
-  <span>参数与动量在每组更新后与进度一同提交到 SQLite；意外退出最多重读尚未提交的一组。</span>
+  <span>验收核验逐行流式进行，内存不随行数增长；只有核验通过且对照版本仍在用，候选系数才会切换。工位固定接口 <code>GET /api/workstation/coefficients</code>。</span>
 </footer>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 {% block scripts %}{% endblock %}
